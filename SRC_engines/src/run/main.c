@@ -184,7 +184,7 @@ static int findPluginHostDir(const char *exeDir, char *out, size_t outSize)
 static int findLibrary(const char *exeDir, char *out, size_t outSize)
 {
 #if defined(_WIN32)
-    static const char *names[] = {"epanet2.dll", NULL};
+    static const char *names[] = {"epanet2.dll", "libepanet2.dll", NULL};
 #elif defined(__APPLE__)
     static const char *names[] = {"libepanet2.dylib", "libepanet2.so", NULL};
 #else
@@ -224,6 +224,62 @@ static void setEnvVar(const char *name, const char *value)
     setenv(name, value, 1);
 #endif
 }
+
+#if defined(_WIN32)
+/*
+** Quote one argument for _spawnvp, which joins argv into a command line
+** without quoting.  Without this, paths containing spaces (the default
+** install folder is under "Program Files") split into several arguments.
+** Follows the Microsoft C runtime command-line parsing rules.
+*/
+static char *quoteArgWindows(const char *arg)
+{
+    size_t len = strlen(arg);
+    size_t i, j, backslashes;
+    char *quoted;
+
+    if (len > 0 && strpbrk(arg, " \t\"") == NULL)
+    {
+        quoted = malloc(len + 1);
+        if (quoted != NULL) strcpy(quoted, arg);
+        return quoted;
+    }
+    quoted = malloc(len * 2 + 3);
+    if (quoted == NULL) return NULL;
+    j = 0;
+    quoted[j++] = '"';
+    backslashes = 0;
+    for (i = 0; i < len; i++)
+    {
+        if (arg[i] == '\\')
+        {
+            backslashes++;
+        }
+        else if (arg[i] == '"')
+        {
+            /* Double the backslashes, then escape the quote itself. */
+            size_t k;
+            for (k = 0; k < backslashes * 2 + 1; k++) quoted[j++] = '\\';
+            quoted[j++] = '"';
+            backslashes = 0;
+        }
+        else
+        {
+            size_t k;
+            for (k = 0; k < backslashes; k++) quoted[j++] = '\\';
+            backslashes = 0;
+            quoted[j++] = arg[i];
+        }
+    }
+    {
+        size_t k;
+        for (k = 0; k < backslashes * 2; k++) quoted[j++] = '\\';
+    }
+    quoted[j++] = '"';
+    quoted[j] = '\0';
+    return quoted;
+}
+#endif
 
 /*
 ** Run the simulation through the Python plugin host:
@@ -270,11 +326,34 @@ static int runWithPlugins(const char *argv0, char *files[], int nFiles,
 
     python = getenv("EPANET_PYTHON");
     if (python == NULL || python[0] == '\0')
+    {
+        /* Prefer a Python bundled with the installation (the Windows
+           installer ships one in ..\python), then fall back to PATH. */
+        static char bundledPython[MAX_PATH_LEN * 2];
 #if defined(_WIN32)
-        python = "python";
+        const char *pythonName = "python.exe";
 #else
-        python = "python3";
+        const char *pythonName = "python3";
 #endif
+        snprintf(bundledPython, sizeof(bundledPython),
+                 "%s%c..%cpython%c%s",
+                 exeDir, PATH_SEP, PATH_SEP, PATH_SEP, pythonName);
+        if (fileExists(bundledPython))
+            python = bundledPython;
+        else
+        {
+            snprintf(bundledPython, sizeof(bundledPython),
+                     "%s%cpython%c%s", exeDir, PATH_SEP, PATH_SEP, pythonName);
+            if (fileExists(bundledPython))
+                python = bundledPython;
+            else
+#if defined(_WIN32)
+                python = "python";
+#else
+                python = "python3";
+#endif
+        }
+    }
 
     childArgv = malloc(sizeof(char *) * (nFiles + nPluginArgs + 5));
     if (childArgv == NULL) return 1;
@@ -288,8 +367,21 @@ static int runWithPlugins(const char *argv0, char *files[], int nFiles,
 
     fflush(stdout);
 #if defined(_WIN32)
-    status = (int)_spawnvp(_P_WAIT, python,
-                            (const char * const *)childArgv);
+    {
+        char **quotedArgv = malloc(sizeof(char *) * (n + 1));
+        int q;
+        if (quotedArgv == NULL)
+        {
+            free(childArgv);
+            return 1;
+        }
+        for (q = 0; q < n; q++) quotedArgv[q] = quoteArgWindows(childArgv[q]);
+        quotedArgv[n] = NULL;
+        status = (int)_spawnvp(_P_WAIT, python,
+                                (const char * const *)quotedArgv);
+        for (q = 0; q < n; q++) free(quotedArgv[q]);
+        free(quotedArgv);
+    }
     free(childArgv);
     if (status == -1)
     {

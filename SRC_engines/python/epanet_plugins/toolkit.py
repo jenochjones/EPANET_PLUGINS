@@ -67,7 +67,7 @@ EN_NOSAVE = 0
 EN_SAVE = 1
 
 _LIBRARY_NAMES = {
-    "win32": ("epanet2.dll",),
+    "win32": ("epanet2.dll", "libepanet2.dll"),
     "darwin": ("libepanet2.dylib", "libepanet2.so"),
 }
 _DEFAULT_LIBRARY_NAMES = ("libepanet2.so", "libepanet2.dylib")

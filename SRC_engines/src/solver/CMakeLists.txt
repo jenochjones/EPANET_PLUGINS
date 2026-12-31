@@ -92,6 +92,16 @@ else()
     set(LIB_ROOT "$ORIGIN")
 endif()
 
+if(WIN32)
+    # Ship epanet2.dll (not libepanet2.dll), the name Windows EPANET
+    # users and the Python plugin host expect.
+    set_target_properties(epanet2
+        PROPERTIES
+            OUTPUT_NAME epanet2
+            PREFIX ""
+    )
+endif()
+
 set_target_properties(epanet2
     PROPERTIES
         MACOSX_RPATH TRUE
