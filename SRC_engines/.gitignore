@@ -1,0 +1,4 @@
+/build/
+/include/epanet2_export.h
+__pycache__/
+*.pyc
